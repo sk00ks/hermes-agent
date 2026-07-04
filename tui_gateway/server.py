@@ -3038,6 +3038,10 @@ def _probe_credentials(agent) -> str:
     try:
         key = getattr(agent, "api_key", "") or ""
         provider = getattr(agent, "provider", "") or ""
+        # Subprocess-based providers (claude-cli) authenticate through their
+        # own binary's login — no API key exists by design.
+        if getattr(agent, "api_mode", "") == "claude_cli" or provider == "claude-cli":
+            return ""
         if not key or key == "no-key-required":
             return f"No API key configured for provider '{provider}'. First message will fail."
     except Exception:
