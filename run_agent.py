@@ -5926,21 +5926,17 @@ class AIAgent:
                 if self.verbose_logging:
                     logging.debug("CC tool call (already executed): %s", tc.name)
 
-        # Sync turn to external memory provider
+        # Sync turn to external memory provider through the shared wrapper so
+        # this mode inherits its hygiene: the cleaned original_user_message
+        # (not the memory/skill-injected prompt), the interrupted-turn skip
+        # (#15218), and multimodal flattening — same path as the standard loop.
         assistant_content = normalized.content or ""
-        if self._memory_manager:
-            try:
-                self._memory_manager.sync_all(
-                    user_message, assistant_content,
-                    session_id=self.session_id or "",
-                    messages=messages,
-                )
-                # Queue prefetch for next turn
-                self._memory_manager.queue_prefetch_all(
-                    user_message, session_id=self.session_id or "",
-                )
-            except Exception:
-                pass
+        self._sync_external_memory_for_turn(
+            original_user_message=original_user_message,
+            final_response=assistant_content,
+            interrupted=normalized.finish_reason == "error",
+            messages=messages,
+        )
 
         # ── 8. Update messages and persist ─────────────────────────
         assistant_msg = {"role": "assistant", "content": assistant_content}

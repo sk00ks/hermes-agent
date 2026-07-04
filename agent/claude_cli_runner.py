@@ -28,6 +28,15 @@ _STRIPPED_ENV_KEYS = frozenset({
     "DISCORD_BOT_TOKEN",
     "DISCORD_TOKEN",
     "API_SECRET_KEY",
+    # Anthropic auth/routing overrides: if any of these reach the child, the
+    # claude binary bills to the metered API (or a proxy) instead of the
+    # user's flat subscription login.
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    # Other provider secrets the CC subprocess never needs.
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
 })
 
 
