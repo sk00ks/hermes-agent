@@ -223,6 +223,10 @@ class ClaudeCliRunner:
             "--model", model,
             "--verbose",
             "--dangerously-skip-permissions",
+            # Don't load the user's personal ~/.claude MCP servers: their tool
+            # definitions bloat every turn's context (slow + token-heavy) and
+            # Hermes context arrives via --append-system-prompt anyway.
+            "--strict-mcp-config",
         ]
 
         # System prompt: use a temp file for large prompts to avoid
