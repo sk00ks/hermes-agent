@@ -52,7 +52,14 @@ def _resolve_windows_cmd(cmd_path: Path) -> list[str] | None:
     """
     try:
         content = cmd_path.read_text(encoding="utf-8", errors="ignore")
-        match = re.search(r'"%~dp0\\([^"]+\.js)"', content)
+        # Newer claude-code packages ship a native .exe (bin\claude.exe);
+        # the wrapper may spell the prefix %~dp0 or a %dp0% local variable.
+        match = re.search(r'"%(?:~)?dp0%?\\([^"]+\.exe)"', content)
+        if match:
+            exe = cmd_path.parent / match.group(1)
+            if exe.exists():
+                return [str(exe)]
+        match = re.search(r'"%(?:~)?dp0%?\\([^"]+\.js)"', content)
         if match:
             cli_js = cmd_path.parent / match.group(1)
             if cli_js.exists():
@@ -61,8 +68,12 @@ def _resolve_windows_cmd(cmd_path: Path) -> list[str] | None:
     except OSError:
         pass
 
-    # Fallback: check the standard npm layout.
-    cli_js = cmd_path.parent / "node_modules" / "@anthropic-ai" / "claude-code" / "cli.js"
+    # Fallback: check the standard npm layouts (native exe, then cli.js).
+    pkg_dir = cmd_path.parent / "node_modules" / "@anthropic-ai" / "claude-code"
+    exe = pkg_dir / "bin" / "claude.exe"
+    if exe.exists():
+        return [str(exe)]
+    cli_js = pkg_dir / "cli.js"
     if cli_js.exists():
         node = shutil.which("node") or "node"
         return [node, str(cli_js)]
