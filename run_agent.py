@@ -5916,6 +5916,22 @@ class AIAgent:
         if normalized.provider_data and normalized.provider_data.get("session_id"):
             self._claude_cli_session_id = normalized.provider_data["session_id"]
 
+        # Feed real token usage to the context tracker so the TUI/GUI status
+        # bar shows context fill. CC's result reports input_tokens EXCLUSIVE
+        # of cache reads; the session's effective context is their sum.
+        if normalized.usage and getattr(self, "context_compressor", None):
+            try:
+                _u = normalized.usage
+                _cached = getattr(_u, "cached_tokens", 0) or 0
+                _prompt = (_u.prompt_tokens or 0) + _cached
+                self.context_compressor.update_from_response({
+                    "prompt_tokens": _prompt,
+                    "completion_tokens": _u.completion_tokens or 0,
+                    "total_tokens": _prompt + (_u.completion_tokens or 0),
+                })
+            except Exception:
+                pass
+
         # ── 6. Stream content to callback ──────────────────────────
         if normalized.content and self.stream_delta_callback:
             try:
