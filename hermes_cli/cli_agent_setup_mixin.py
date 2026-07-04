@@ -106,7 +106,10 @@ class CLIAgentSetupMixin:
                 print("\n⚠️  Provider resolver returned an empty API key. "
                       "Set OPENROUTER_API_KEY or run: hermes setup")
                 return False
-        if not isinstance(base_url, str) or not base_url:
+        # claude_cli is subprocess-based: no HTTP endpoint, so an empty
+        # base_url is its normal resolved state.
+        if resolved_api_mode != "claude_cli" and (
+                not isinstance(base_url, str) or not base_url):
             print("\n⚠️  Provider resolver returned an empty base URL. "
                   "Check your provider config or run: hermes setup")
             return False
