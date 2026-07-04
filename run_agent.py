@@ -5888,7 +5888,12 @@ class AIAgent:
             messages=messages + [{"role": "user", "content": prompt}],
             working_dir=working_dir,
             session_id=getattr(self, "_claude_cli_session_id", None),
-            timeout=getattr(self, "timeout_seconds", 600),
+            # Same knob as every other provider: providers.claude-cli.
+            # request_timeout_seconds (per-model override supported), env
+            # HERMES_API_TIMEOUT, else 1800s. The PR's original
+            # getattr(self, "timeout_seconds", 600) read an attribute nothing
+            # sets — every turn got a hard 600s cap regardless of config.
+            timeout=int(self._resolved_api_call_timeout()),
         )
 
         runner = ClaudeCliRunner(
@@ -5901,7 +5906,7 @@ class AIAgent:
             model=api_kwargs["model"],
             append_system_prompt=append_system_prompt,
             session_id=api_kwargs.get("session_id"),
-            timeout=api_kwargs.get("timeout") or 600,
+            timeout=api_kwargs.get("timeout") or 1800,
         ))
 
         # ── 5. Normalize response ─────────────────────────────────
