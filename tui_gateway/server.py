@@ -3030,6 +3030,17 @@ def _get_usage(agent) -> dict:
                 usage["dev_credits_spent_micros"] = int(spent)
         except Exception:
             pass
+    # claude-cli: Max subscription rate-window state from the last turn's
+    # rate_limit_event (status/resetsAt/isUsingOverage). Abnormal states are
+    # also prepended to the reply text by _run_claude_cli_turn.
+    _rl = getattr(agent, "_claude_cli_rate_limit", None)
+    if isinstance(_rl, dict) and _rl:
+        usage["rate_limit"] = {
+            "status": str(_rl.get("status") or "allowed"),
+            "type": str(_rl.get("rateLimitType") or ""),
+            "resets_at": _rl.get("resetsAt"),
+            "using_overage": bool(_rl.get("isUsingOverage")),
+        }
     return usage
 
 

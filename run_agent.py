@@ -5990,6 +5990,60 @@ class AIAgent:
             except Exception:
                 pass
 
+        # ── Max rate-window telemetry ───────────────────────────────
+        # CC emits rate_limit_event with the subscription window state. Track
+        # it, and surface anything abnormal IN the reply so every surface
+        # shows it: window near/at limit, and — the flat-billing tripwire —
+        # isUsingOverage=true, which means this turn was METERED.
+        _rl_warning = None
+        try:
+            _rl = None
+            for _ev in events:
+                _info = getattr(_ev, "rate_limit_info", None)
+                if _info is not None:
+                    _rl = _info
+            if _rl is not None:
+                self._claude_cli_rate_limit = {
+                    "status": _rl.status or "allowed",
+                    "rateLimitType": _rl.rate_limit_type,
+                    "utilization": _rl.utilization,
+                    "resetsAt": _rl.resets_at,
+                    "isUsingOverage": _rl.is_using_overage,
+                }
+                _resets_txt = ""
+                if _rl.resets_at:
+                    from datetime import datetime as _dt
+                    _resets_txt = _dt.fromtimestamp(_rl.resets_at).strftime(
+                        " — resets %a %H:%M"
+                    )
+                _util_txt = (
+                    f" ({_rl.utilization:.0%} used)" if _rl.utilization else ""
+                )
+                if _rl.is_using_overage:
+                    _rl_warning = (
+                        "🚨 BILLING ALERT: the Claude Max window is exhausted and "
+                        "this turn used METERED OVERAGE (extra-usage credit). "
+                        "Pause dispatches until the window resets" + _resets_txt + "."
+                    )
+                    logging.error(
+                        "claude-cli rate window: OVERAGE IN USE (%s)",
+                        self._claude_cli_rate_limit,
+                    )
+                elif (_rl.status or "allowed") != "allowed":
+                    _rl_warning = (
+                        f"⚠️ Claude Max {_rl.rate_limit_type or 'rate'} window: "
+                        f"{_rl.status}{_util_txt}{_resets_txt}. Heavy dispatches "
+                        "may start failing — consider pausing until reset."
+                    )
+                    logging.warning(
+                        "claude-cli rate window: %s", self._claude_cli_rate_limit
+                    )
+        except Exception:
+            pass
+        if _rl_warning:
+            # NormalizedResponse is a mutable dataclass.
+            normalized.content = f"{_rl_warning}\n\n{normalized.content or ''}"
+
         # ── 6. Stream content to callback ──────────────────────────
         if normalized.content and self.stream_delta_callback:
             try:
