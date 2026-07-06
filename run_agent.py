@@ -5930,7 +5930,25 @@ class AIAgent:
         except Exception:
             _cfg = {}
         _pcfg = (_cfg.get("providers") or {}).get("claude-cli") or {}
-        _skip_perms = _pcfg.get("skip_permissions", True) is not False
+        # Permission posture follows Hermes' standard approvals state — the
+        # same three-source bypass check the codex provider honors
+        # (approvals.mode: off, the /yolo session toggle, --yolo /
+        # HERMES_YOLO_MODE). Bypass active → --dangerously-skip-permissions.
+        # Approvals on → the flag is withheld and headless CC fails closed:
+        # permission-gated tools (Bash/Edit/...) are denied and the model
+        # sees the denials — the analogue of the codex route's silent
+        # decline (interactive approval bridging over the CLI's control
+        # protocol is future work). Explicit providers.claude-cli.
+        # skip_permissions overrides in either direction.
+        _skip_raw = _pcfg.get("skip_permissions")
+        if _skip_raw is None:
+            try:
+                from tools.approval import is_approval_bypass_active
+                _skip_perms = bool(is_approval_bypass_active())
+            except Exception:
+                _skip_perms = False  # fail closed, like the codex route
+        else:
+            _skip_perms = _skip_raw is not False
         _deny_bg = _pcfg.get("deny_background", True) is not False
         _effort = str((_cfg.get("agent") or {}).get("reasoning_effort") or "").strip() or None
 
