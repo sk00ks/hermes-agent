@@ -1706,6 +1706,14 @@ export interface Translations {
         empty: string
         loading: string
         percentFull: (percent: number) => string
+        rateWindow: {
+          label: string
+          overage: string
+          resets: (time: string) => string
+          statusOk: string
+          statusRejected: string
+          statusWarning: string
+        }
         title: string
         tokenSummary: (used: string, max: string) => string
       }

@@ -420,6 +420,14 @@ export interface UsageStats {
   cost_usd?: number
   input: number
   output: number
+  // claude-cli: Max subscription rate-window state from the last turn's
+  // rate_limit_event, forwarded in the gateway's status usage payload.
+  rate_limit?: {
+    resets_at?: null | number | string
+    status: string
+    type: string
+    using_overage: boolean
+  }
   total: number
 }
 

@@ -2233,6 +2233,14 @@ export const zh: Translations = {
         empty: '暂无上下文数据',
         loading: '正在加载明细…',
         percentFull: percent => `已用 ${percent}%`,
+        rateWindow: {
+          label: '套餐用量窗口',
+          overage: '正在使用按量计费的超额额度!',
+          resets: time => `${time} 重置`,
+          statusOk: '正常',
+          statusRejected: '已达上限',
+          statusWarning: '接近上限'
+        },
         title: '上下文用量',
         tokenSummary: (used, max) => `${used} / ${max} Tokens`
       },

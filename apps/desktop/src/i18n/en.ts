@@ -2065,6 +2065,14 @@ export const en: Translations = {
         empty: 'No context data yet',
         loading: 'Loading breakdown…',
         percentFull: percent => `${percent}% Full`,
+        rateWindow: {
+          label: 'Plan window',
+          overage: 'Running on metered overage!',
+          resets: time => `Resets ${time}`,
+          statusOk: 'OK',
+          statusRejected: 'At limit',
+          statusWarning: 'Near limit'
+        },
         title: 'Context Usage',
         tokenSummary: (used, max) => `${used} / ${max} Tokens`
       },

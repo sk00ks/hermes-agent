@@ -1981,6 +1981,14 @@ export const zhHant = defineLocale({
         empty: '尚無上下文資料',
         loading: '正在載入明細…',
         percentFull: percent => `已用 ${percent}%`,
+        rateWindow: {
+          label: '方案用量視窗',
+          overage: '正在使用按量計費的超額額度!',
+          resets: time => `${time} 重置`,
+          statusOk: '正常',
+          statusRejected: '已達上限',
+          statusWarning: '接近上限'
+        },
         title: '上下文使用量',
         tokenSummary: (used, max) => `${used} / ${max} Tokens`
       },

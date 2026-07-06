@@ -100,6 +100,58 @@ export function ContextUsagePanel({ currentUsage, requestGateway, sessionId }: C
       {loading && <p className="text-[0.6875rem] text-muted-foreground">{copy.loading}</p>}
 
       {!loading && !categories.length && <p className="text-[0.6875rem] text-muted-foreground">{copy.empty}</p>}
+
+      <RateWindowRow copy={copy.rateWindow} rateLimit={currentUsage.rate_limit} />
+    </div>
+  )
+}
+
+// claude-cli (Max subscription): rate-window state from the last turn's
+// rate_limit_event. Absent for API-key providers — renders nothing.
+function RateWindowRow({
+  copy,
+  rateLimit
+}: {
+  copy: { label: string; overage: string; resets: (time: string) => string; statusOk: string; statusRejected: string; statusWarning: string }
+  rateLimit: UsageStats['rate_limit']
+}) {
+  if (!rateLimit) {
+    return null
+  }
+
+  const degraded = rateLimit.status !== 'allowed' || rateLimit.using_overage
+  const statusLabel =
+    rateLimit.status === 'allowed'
+      ? copy.statusOk
+      : rateLimit.status === 'allowed_warning'
+        ? copy.statusWarning
+        : rateLimit.status === 'rejected'
+          ? copy.statusRejected
+          : rateLimit.status
+
+  let resetText: null | string = null
+  const rawReset = rateLimit.resets_at
+  if (rawReset) {
+    // Epoch seconds (CC's resetsAt) or an ISO string — render local time.
+    const date = typeof rawReset === 'number' ? new Date(rawReset < 1e12 ? rawReset * 1000 : rawReset) : new Date(rawReset)
+    if (!Number.isNaN(date.getTime())) {
+      resetText = date.toLocaleString([], { hour: '2-digit', minute: '2-digit', month: 'short', day: 'numeric' })
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1 border-t border-(--ui-stroke-secondary) pt-2" data-slot="rate-window-row">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">{copy.label}</span>
+
+        <span className={cn('shrink-0 font-medium', degraded ? 'text-destructive' : 'text-foreground')}>
+          {statusLabel}
+        </span>
+      </div>
+
+      {resetText && <p className="text-[0.6875rem] text-muted-foreground">{copy.resets(resetText)}</p>}
+
+      {rateLimit.using_overage && <p className="text-[0.6875rem] font-medium text-destructive">{copy.overage}</p>}
     </div>
   )
 }

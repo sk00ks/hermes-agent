@@ -2043,6 +2043,14 @@ export const ja = defineLocale({
         empty: 'コンテキストデータはまだありません',
         loading: '内訳を読み込み中…',
         percentFull: percent => `${percent}% 使用中`,
+        rateWindow: {
+          label: 'プラン上限ウィンドウ',
+          overage: '従量課金の超過分で実行中!',
+          resets: time => `${time} にリセット`,
+          statusOk: '正常',
+          statusRejected: '上限到達',
+          statusWarning: '上限接近'
+        },
         title: 'コンテキスト使用状況',
         tokenSummary: (used, max) => `${used} / ${max} Tokens`
       },
