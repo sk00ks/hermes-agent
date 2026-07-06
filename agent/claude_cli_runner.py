@@ -341,6 +341,13 @@ class ClaudeCliRunner:
             if event:
                 events.append(event)
                 if event.is_complete:
+                    # Error results are otherwise invisible (only the first 3
+                    # stdout lines are logged) — surface them for diagnosis.
+                    if event.error or (event.raw or {}).get("is_error"):
+                        logger.error(
+                            "Claude CLI turn ended with error result: %.500s",
+                            decoded.strip(),
+                        )
                     return events
 
         # Process exited without a RESULT event -- check for errors.
