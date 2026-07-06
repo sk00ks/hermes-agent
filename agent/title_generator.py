@@ -34,6 +34,47 @@ _TITLE_PROMPT_PINNED_LANGUAGE = (
 )
 
 
+def _title_via_claude_cli(prompt: str, exchange: str, timeout) -> Optional[str]:
+    """Generate the title through the claude CLI on Haiku.
+
+    When the main provider is claude-cli there is no HTTP auxiliary client —
+    but the first-party binary serves tiny jobs flat-billed on the same
+    subscription. Haiku keeps it fast and negligible on the rate window.
+    Runs in the caller's background thread; a fresh event loop is fine there.
+    """
+    import asyncio
+
+    from agent.claude_cli_runner import ClaudeCliRunner
+
+    async def _run() -> Optional[str]:
+        runner = ClaudeCliRunner()
+        events = await runner.run(
+            prompt=f"{prompt}\n\n{exchange}",
+            model="haiku",
+            timeout=int(timeout or 45),
+        )
+        for ev in reversed(events):
+            mt = getattr(ev, "message_type", None)
+            if str(getattr(mt, "value", mt)) == "result" and getattr(ev, "text", None):
+                return ev.text
+        return None
+
+    return asyncio.run(_run())
+
+
+def _main_provider_is_claude_cli(main_runtime) -> bool:
+    if (main_runtime or {}).get("api_mode") == "claude_cli":
+        return True
+    try:
+        from hermes_cli.config import load_config
+
+        return str(
+            ((load_config() or {}).get("model") or {}).get("provider", "")
+        ).strip() in ("claude-cli", "cc", "claude-code-cli")
+    except Exception:
+        return False
+
+
 def _title_language() -> str:
     """Return configured title language, or empty string to match the user."""
     try:
@@ -79,15 +120,26 @@ def generate_title(
     ]
 
     try:
-        response = call_llm(
-            task="title_generation",
-            messages=messages,
-            max_tokens=500,
-            temperature=0.3,
-            timeout=timeout,
-            main_runtime=main_runtime,
-        )
-        content = response.choices[0].message.content or ""
+        content = None
+        if _main_provider_is_claude_cli(main_runtime):
+            try:
+                content = _title_via_claude_cli(
+                    prompt,
+                    f"User: {user_snippet}\n\nAssistant: {assistant_snippet}",
+                    timeout,
+                )
+            except Exception as cli_err:
+                logger.debug("claude-cli title path failed: %s", cli_err)
+        if content is None:
+            response = call_llm(
+                task="title_generation",
+                messages=messages,
+                max_tokens=500,
+                temperature=0.3,
+                timeout=timeout,
+                main_runtime=main_runtime,
+            )
+            content = response.choices[0].message.content or ""
         # Strip thinking/reasoning blocks that think-enabled models
         # (MiniMax M2.7, DeepSeek, etc.) emit even for simple prompts like
         # title generation. Without this the raw <think>...</think> XML
