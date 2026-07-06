@@ -186,6 +186,7 @@ class StreamEvent:
     tool_use: ToolUseEvent | None = None
     tool_result_id: str | None = None
     tool_result_content: str | None = None
+    tool_result_is_error: bool = False
     thinking: str | None = None
     has_redacted_thinking: bool = False
     ask_questions: list[AskQuestion] | None = None

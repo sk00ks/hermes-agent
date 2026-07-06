@@ -174,6 +174,7 @@ def _parse_user(data: dict[str, Any], event: StreamEvent) -> None:
             continue
         if block.get("type") == ContentBlockType.TOOL_RESULT.value:
             event.tool_result_id = block.get("tool_use_id", "")
+            event.tool_result_is_error = bool(block.get("is_error", False))
             # Extract tool result content
             result_content = block.get("content", "")
             if isinstance(result_content, str) and result_content:

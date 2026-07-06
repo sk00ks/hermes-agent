@@ -5974,6 +5974,7 @@ class AIAgent:
                 if rid and rid in _live_tools:
                     name, started, display_args = _live_tools.pop(rid)
                     result_text = getattr(ev, "tool_result_content", None) or ""
+                    _is_err = bool(getattr(ev, "tool_result_is_error", False))
                     if _complete_cb is not None:
                         try:
                             _complete_cb(rid, name, display_args, result_text[:2000])
@@ -5983,7 +5984,7 @@ class AIAgent:
                         _progress_cb(
                             "tool.completed", name, None, None,
                             duration=time.time() - started,
-                            is_error=False,
+                            is_error=_is_err,
                             result=result_text[:500],
                         )
             except Exception:
@@ -6072,14 +6073,18 @@ class AIAgent:
                     )
         except Exception:
             pass
+        # Display-only: the warning goes to the user (stream + final_response)
+        # but stays OUT of the persisted transcript and memory sync — polluting
+        # the session history / extractor with meter text would be worse than
+        # the problem it reports.
+        _display_content = normalized.content or ""
         if _rl_warning:
-            # NormalizedResponse is a mutable dataclass.
-            normalized.content = f"{_rl_warning}\n\n{normalized.content or ''}"
+            _display_content = f"{_rl_warning}\n\n{_display_content}"
 
         # ── 6. Stream content to callback ──────────────────────────
-        if normalized.content and self.stream_delta_callback:
+        if _display_content and self.stream_delta_callback:
             try:
-                self.stream_delta_callback(normalized.content)
+                self.stream_delta_callback(_display_content)
                 self.stream_delta_callback(None)
             except Exception:
                 pass
@@ -6111,7 +6116,7 @@ class AIAgent:
         self._persist_session(messages, getattr(self, "conversation_history", []))
 
         return {
-            "final_response": normalized.content,
+            "final_response": _display_content or normalized.content,
             "messages": messages,
             "api_calls": 1,
             "completed": normalized.finish_reason != "error",
