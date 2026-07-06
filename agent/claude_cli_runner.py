@@ -110,6 +110,7 @@ class ClaudeCliRunner:
         append_system_prompt: str | None = None,
         session_id: str | None = None,
         timeout: int = 600,
+        on_event=None,
     ) -> list[StreamEvent]:
         """Run a prompt through Claude Code CLI and return all stream events.
 
@@ -119,6 +120,9 @@ class ClaudeCliRunner:
             append_system_prompt: Optional text appended to the system prompt.
             session_id: Optional session ID to resume (hex + hyphens only).
             timeout: Maximum seconds to wait before killing the process.
+            on_event: Optional callable invoked with each parsed StreamEvent
+                as it arrives (live progress relay). Must be fast and must
+                not raise; exceptions are swallowed.
 
         Returns:
             List of StreamEvent objects collected from the CLI output.
@@ -161,7 +165,7 @@ class ClaudeCliRunner:
         events: list[StreamEvent] = []
         try:
             events = await asyncio.wait_for(
-                self._read_all_events(),
+                self._read_all_events(on_event=on_event),
                 timeout=timeout,
             )
         except (TimeoutError, asyncio.TimeoutError):
@@ -333,7 +337,7 @@ class ClaudeCliRunner:
         except Exception:
             logger.warning("Failed to write prompt to stdin", exc_info=True)
 
-    async def _read_all_events(self) -> list[StreamEvent]:
+    async def _read_all_events(self, on_event=None) -> list[StreamEvent]:
         """Read stdout line by line, parse events, and collect them."""
         assert self._process is not None and self._process.stdout is not None
 
@@ -359,6 +363,11 @@ class ClaudeCliRunner:
             event = parse_line(decoded)
             if event:
                 events.append(event)
+                if on_event is not None:
+                    try:
+                        on_event(event)
+                    except Exception:
+                        logger.debug("on_event relay failed", exc_info=True)
                 if event.is_complete:
                     # Error results are otherwise invisible (only the first 3
                     # stdout lines are logged) — surface them for diagnosis.

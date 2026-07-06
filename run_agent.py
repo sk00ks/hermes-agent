@@ -5901,12 +5901,51 @@ class AIAgent:
             working_dir=api_kwargs.get("working_dir"),
         )
 
+        # ── Live tool-call feed ────────────────────────────────────
+        # CC executes tools inside the subprocess, so the standard tool loop
+        # (and its progress events) never runs. Relay CC's tool_use /
+        # tool_result stream events to the same tool_progress_callback the
+        # native loop uses — the TUI/GUI then shows live activity during
+        # long turns instead of silence until the reply lands.
+        _progress_cb = self.tool_progress_callback
+        _live_tools: Dict[str, Any] = {}
+
+        def _relay_cc_event(ev: Any) -> None:
+            if _progress_cb is None:
+                return
+            try:
+                from agent.display import (
+                    build_tool_preview,
+                    redact_tool_args_for_display,
+                )
+                tu = getattr(ev, "tool_use", None)
+                if tu is not None and tu.tool_id and tu.tool_id not in _live_tools:
+                    _live_tools[tu.tool_id] = (tu.tool_name, time.time())
+                    display_args = (
+                        redact_tool_args_for_display(tu.tool_name, tu.tool_input)
+                        or tu.tool_input
+                    )
+                    preview = build_tool_preview(tu.tool_name, display_args)
+                    _progress_cb("tool.started", tu.tool_name, preview, display_args)
+                rid = getattr(ev, "tool_result_id", None)
+                if rid and rid in _live_tools:
+                    name, started = _live_tools.pop(rid)
+                    _progress_cb(
+                        "tool.completed", name, None, None,
+                        duration=time.time() - started,
+                        is_error=False,
+                        result=(getattr(ev, "tool_result_content", None) or "")[:500],
+                    )
+            except Exception:
+                logging.debug("CC live tool-feed relay failed", exc_info=True)
+
         events = asyncio.run(runner.run(
             prompt=api_kwargs["prompt"],
             model=api_kwargs["model"],
             append_system_prompt=append_system_prompt,
             session_id=api_kwargs.get("session_id"),
             timeout=api_kwargs.get("timeout") or 1800,
+            on_event=_relay_cc_event,
         ))
 
         # ── 5. Normalize response ─────────────────────────────────
