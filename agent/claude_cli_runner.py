@@ -229,6 +229,25 @@ class ClaudeCliRunner:
             "--strict-mcp-config",
         ]
 
+        # Hard-deny backgrounded Bash calls via a PreToolUse hook: background
+        # tasks are killed at turn end in this one-subprocess-per-turn runtime,
+        # and prompt-level warnings alone have not stopped the model from
+        # backgrounding long jobs (it killed real ceremony/dispatch runs).
+        hook_script = Path(__file__).with_name("claude_cli_no_bg_hook.py")
+        if hook_script.exists():
+            hook_settings = json.dumps({
+                "hooks": {
+                    "PreToolUse": [{
+                        "matcher": "Bash",
+                        "hooks": [{
+                            "type": "command",
+                            "command": f'"{sys.executable}" "{hook_script}"',
+                        }],
+                    }],
+                },
+            })
+            args.extend(["--settings", hook_settings])
+
         # System prompt: use a temp file for large prompts to avoid
         # exceeding OS argument-length limits.
         if append_system_prompt:
