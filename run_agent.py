@@ -5901,6 +5901,37 @@ class AIAgent:
             working_dir=api_kwargs.get("working_dir"),
         )
 
+        # ── Hermes memory MCP bridge ───────────────────────────────
+        # Expose the holographic fact store to the CC subprocess so the model
+        # can DELIBERATELY save/search facts (the Hermes tool loop — and with
+        # it the fact_store tool — is bypassed in this mode). Combined with
+        # --strict-mcp-config this is the only MCP server the subprocess sees.
+        _mcp_config = None
+        try:
+            from pathlib import Path as _P
+            _bridge = _P(__file__).resolve().parent / "agent" / "claude_cli_memory_mcp.py"
+            if _bridge.exists():
+                from hermes_cli.config import load_config as _lc
+                _hh = str(get_hermes_home())
+                _db = (
+                    ((_lc().get("plugins") or {}).get("hermes-memory-store") or {})
+                    .get("db_path")
+                    or _hh + "/memory_store.db"
+                )
+                _db = str(_P(
+                    str(_db).replace("$HERMES_HOME", _hh).replace("${HERMES_HOME}", _hh)
+                ).expanduser())
+                _mcp_config = json.dumps({
+                    "mcpServers": {
+                        "hermes-memory": {
+                            "command": sys.executable,
+                            "args": [str(_bridge), _db],
+                        },
+                    },
+                })
+        except Exception:
+            _mcp_config = None
+
         # ── Live tool-call feed ────────────────────────────────────
         # CC executes tools inside the subprocess, so the standard tool loop
         # (and its progress events) never runs. Relay CC's tool_use /
@@ -5965,6 +5996,7 @@ class AIAgent:
             session_id=api_kwargs.get("session_id"),
             timeout=api_kwargs.get("timeout") or 1800,
             on_event=_relay_cc_event,
+            mcp_config=_mcp_config,
         ))
 
         # ── 5. Normalize response ─────────────────────────────────
@@ -6132,9 +6164,13 @@ class AIAgent:
             "injects persistent memory (facts, user profile) into the system "
             "context automatically each turn. This memory is trust-scored and "
             "curated — treat it as authoritative reference data.\n\n"
-            "When you learn something new about the user or their projects "
-            "that should persist across sessions, mention it — Hermes will "
-            "capture it in the memory store."
+            "You also have DIRECT memory tools (hermes-memory MCP server): "
+            "call hermes_memory_save the moment a durable fact is established "
+            "— decisions, project-state changes (merges, WO status), and "
+            "corrections of wrong beliefs. One self-contained fact per call. "
+            "Call hermes_memory_search before assuming project state that is "
+            "not in your context. Do NOT rely on passive extraction — it is "
+            "narrow; save important facts explicitly."
         )
 
         # Active Hermes profile hint

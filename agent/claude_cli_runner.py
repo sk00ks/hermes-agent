@@ -111,6 +111,7 @@ class ClaudeCliRunner:
         session_id: str | None = None,
         timeout: int = 600,
         on_event=None,
+        mcp_config: str | None = None,
     ) -> list[StreamEvent]:
         """Run a prompt through Claude Code CLI and return all stream events.
 
@@ -127,7 +128,7 @@ class ClaudeCliRunner:
         Returns:
             List of StreamEvent objects collected from the CLI output.
         """
-        args = self._build_args(model, append_system_prompt, session_id)
+        args = self._build_args(model, append_system_prompt, session_id, mcp_config)
         env = self._build_env()
         cwd = self.working_dir or os.getcwd()
 
@@ -217,6 +218,7 @@ class ClaudeCliRunner:
         model: str,
         append_system_prompt: str | None,
         session_id: str | None,
+        mcp_config: str | None = None,
     ) -> list[str]:
         """Build the CLI argument list."""
         args = [
@@ -230,8 +232,13 @@ class ClaudeCliRunner:
             # Don't load the user's personal ~/.claude MCP servers: their tool
             # definitions bloat every turn's context (slow + token-heavy) and
             # Hermes context arrives via --append-system-prompt anyway.
+            # --strict-mcp-config limits servers to exactly what --mcp-config
+            # provides (the Hermes memory bridge, when configured).
             "--strict-mcp-config",
         ]
+
+        if mcp_config:
+            args.extend(["--mcp-config", mcp_config])
 
         # Hard-deny backgrounded Bash calls via a PreToolUse hook: background
         # tasks are killed at turn end in this one-subprocess-per-turn runtime,
