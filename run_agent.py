@@ -6047,18 +6047,38 @@ class AIAgent:
             self._claude_cli_session_id = normalized.provider_data["session_id"]
 
         # Feed real token usage to the context tracker so the TUI/GUI status
-        # bar shows context fill. CC's result reports input_tokens EXCLUSIVE
-        # of cache reads; the session's effective context is their sum.
-        if normalized.usage and getattr(self, "context_compressor", None):
+        # bar shows context fill. The RESULT event's usage is CUMULATIVE
+        # across every API call in the turn (an agentic turn is many calls),
+        # so feeding it overflows the meter on long turns (observed 1.3M/1M).
+        # The actual context size is the LAST assistant event's per-call
+        # usage: input + cache_read + cache_creation.
+        if getattr(self, "context_compressor", None):
             try:
-                _u = normalized.usage
-                _cached = getattr(_u, "cached_tokens", 0) or 0
-                _prompt = (_u.prompt_tokens or 0) + _cached
-                self.context_compressor.update_from_response({
-                    "prompt_tokens": _prompt,
-                    "completion_tokens": _u.completion_tokens or 0,
-                    "total_tokens": _prompt + (_u.completion_tokens or 0),
-                })
+                _prompt = 0
+                _out = 0
+                for _ev in events:
+                    _mt = getattr(_ev, "message_type", None)
+                    if _mt is not None and not isinstance(_mt, str):
+                        _mt = getattr(_mt, "value", str(_mt))
+                    if _mt == "assistant" and getattr(_ev, "input_tokens", None) is not None:
+                        _prompt = (
+                            (_ev.input_tokens or 0)
+                            + (getattr(_ev, "cache_read_tokens", 0) or 0)
+                            + (getattr(_ev, "cache_creation_tokens", 0) or 0)
+                        )
+                        _out = getattr(_ev, "output_tokens", 0) or 0
+                if not _prompt and normalized.usage:
+                    # Fallback (no per-call usage on assistant events): the
+                    # cumulative total — better than a dead meter.
+                    _u = normalized.usage
+                    _prompt = (_u.prompt_tokens or 0) + (getattr(_u, "cached_tokens", 0) or 0)
+                    _out = _u.completion_tokens or 0
+                if _prompt:
+                    self.context_compressor.update_from_response({
+                        "prompt_tokens": _prompt,
+                        "completion_tokens": _out,
+                        "total_tokens": _prompt + _out,
+                    })
             except Exception:
                 pass
 
