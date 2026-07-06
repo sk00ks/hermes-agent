@@ -5908,10 +5908,16 @@ class AIAgent:
         # native loop uses — the TUI/GUI then shows live activity during
         # long turns instead of silence until the reply lands.
         _progress_cb = self.tool_progress_callback
+        _start_cb = getattr(self, "tool_start_callback", None)
+        _complete_cb = getattr(self, "tool_complete_callback", None)
         _live_tools: Dict[str, Any] = {}
 
         def _relay_cc_event(ev: Any) -> None:
-            if _progress_cb is None:
+            # Mirror the native executor: fire BOTH channels. The GUI renders
+            # from tool_start/tool_complete (stable ids) and deliberately
+            # drops "tool.started" on the progress channel; CLI/TUI surfaces
+            # render from the progress channel.
+            if _progress_cb is None and _start_cb is None and _complete_cb is None:
                 return
             try:
                 from agent.display import (
@@ -5920,22 +5926,35 @@ class AIAgent:
                 )
                 tu = getattr(ev, "tool_use", None)
                 if tu is not None and tu.tool_id and tu.tool_id not in _live_tools:
-                    _live_tools[tu.tool_id] = (tu.tool_name, time.time())
                     display_args = (
                         redact_tool_args_for_display(tu.tool_name, tu.tool_input)
                         or tu.tool_input
                     )
-                    preview = build_tool_preview(tu.tool_name, display_args)
-                    _progress_cb("tool.started", tu.tool_name, preview, display_args)
+                    _live_tools[tu.tool_id] = (tu.tool_name, time.time(), display_args)
+                    if _start_cb is not None:
+                        try:
+                            _start_cb(tu.tool_id, tu.tool_name, display_args)
+                        except Exception:
+                            pass
+                    if _progress_cb is not None:
+                        preview = build_tool_preview(tu.tool_name, display_args)
+                        _progress_cb("tool.started", tu.tool_name, preview, display_args)
                 rid = getattr(ev, "tool_result_id", None)
                 if rid and rid in _live_tools:
-                    name, started = _live_tools.pop(rid)
-                    _progress_cb(
-                        "tool.completed", name, None, None,
-                        duration=time.time() - started,
-                        is_error=False,
-                        result=(getattr(ev, "tool_result_content", None) or "")[:500],
-                    )
+                    name, started, display_args = _live_tools.pop(rid)
+                    result_text = getattr(ev, "tool_result_content", None) or ""
+                    if _complete_cb is not None:
+                        try:
+                            _complete_cb(rid, name, display_args, result_text[:2000])
+                        except Exception:
+                            pass
+                    if _progress_cb is not None:
+                        _progress_cb(
+                            "tool.completed", name, None, None,
+                            duration=time.time() - started,
+                            is_error=False,
+                            result=result_text[:500],
+                        )
             except Exception:
                 logging.debug("CC live tool-feed relay failed", exc_info=True)
 
