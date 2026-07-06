@@ -19,6 +19,42 @@ from agent.transports.types import (
 )
 
 
+def _to_cc_content_blocks(content: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Convert OpenAI-format content blocks to Anthropic/CC stream-json form.
+
+    Handles text passthrough, OpenAI ``image_url`` data-URLs (converted to
+    Anthropic base64 image blocks), and already-Anthropic ``image`` blocks.
+    Non-convertible blocks (e.g. remote http image URLs) are skipped — their
+    absence is visible to the model via the surrounding text.
+    """
+    blocks: List[Dict[str, Any]] = []
+    for b in content:
+        if not isinstance(b, dict):
+            continue
+        btype = b.get("type")
+        if btype == "text":
+            text = b.get("text", "")
+            if text:
+                blocks.append({"type": "text", "text": text})
+        elif btype == "image":
+            blocks.append(b)  # already Anthropic-shaped
+        elif btype == "image_url":
+            url = str((b.get("image_url") or {}).get("url") or "")
+            if url.startswith("data:"):
+                header, _, data = url.partition(",")
+                media_type = header[5:].split(";")[0] or "image/png"
+                if data:
+                    blocks.append({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": media_type,
+                            "data": data,
+                        },
+                    })
+    return blocks
+
+
 class ClaudeCliTransport(ProviderTransport):
     """Transport for api_mode='claude_cli'.
 
@@ -92,8 +128,11 @@ class ClaudeCliTransport(ProviderTransport):
         """
         converted = self.convert_messages(messages)
 
-        # Extract the last user message as the prompt string
+        # Extract the last user message as the prompt string — plus, when the
+        # message is multimodal, Anthropic-format content blocks so images
+        # survive the bridge (text-only extraction silently dropped them).
         prompt = ""
+        prompt_blocks: Optional[List[Dict[str, Any]]] = None
         for msg in reversed(converted["conversation"]):
             if msg.get("role") == "user":
                 content = msg.get("content", "")
@@ -103,12 +142,16 @@ class ClaudeCliTransport(ProviderTransport):
                         for block in content
                         if isinstance(block, dict) and block.get("type") == "text"
                     )
+                    blocks = _to_cc_content_blocks(content)
+                    if any(b.get("type") == "image" for b in blocks):
+                        prompt_blocks = blocks
                 elif isinstance(content, str):
                     prompt = content
                 break
 
         return {
             "prompt": prompt,
+            "prompt_blocks": prompt_blocks,
             "model": model,
             "system_prompt": converted["system_prompt"],
             "working_dir": params.get("working_dir"),

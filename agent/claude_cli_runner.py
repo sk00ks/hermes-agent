@@ -112,11 +112,15 @@ class ClaudeCliRunner:
         timeout: int = 600,
         on_event=None,
         mcp_config: str | None = None,
+        prompt_blocks: list | None = None,
+        effort: str | None = None,
+        skip_permissions: bool = True,
+        deny_background: bool = True,
     ) -> list[StreamEvent]:
         """Run a prompt through Claude Code CLI and return all stream events.
 
         Args:
-            prompt: The user message to send.
+            prompt: The user message to send (text form).
             model: Model identifier (e.g. "sonnet", "opus").
             append_system_prompt: Optional text appended to the system prompt.
             session_id: Optional session ID to resume (hex + hyphens only).
@@ -124,11 +128,24 @@ class ClaudeCliRunner:
             on_event: Optional callable invoked with each parsed StreamEvent
                 as it arrives (live progress relay). Must be fast and must
                 not raise; exceptions are swallowed.
+            mcp_config: Optional --mcp-config JSON/path (with
+                --strict-mcp-config these are the only servers loaded).
+            prompt_blocks: Optional Anthropic-format content blocks (text +
+                image) sent INSTEAD of ``prompt`` — multimodal passthrough.
+            effort: Optional --effort level (e.g. "low"/"medium"/"high").
+            skip_permissions: Pass --dangerously-skip-permissions (default
+                True — headless turns would otherwise hang on prompts).
+            deny_background: Install the PreToolUse hook denying backgrounded
+                Bash (default True — background tasks die at turn end).
 
         Returns:
             List of StreamEvent objects collected from the CLI output.
         """
-        args = self._build_args(model, append_system_prompt, session_id, mcp_config)
+        args = self._build_args(
+            model, append_system_prompt, session_id, mcp_config,
+            effort=effort, skip_permissions=skip_permissions,
+            deny_background=deny_background,
+        )
         env = self._build_env()
         cwd = self.working_dir or os.getcwd()
 
@@ -161,7 +178,7 @@ class ClaudeCliRunner:
         logger.info("Claude CLI started: pid=%s", self._process.pid)
 
         # Send the prompt via stdin as stream-json.
-        await self._send_prompt(prompt)
+        await self._send_prompt(prompt, blocks=prompt_blocks)
 
         events: list[StreamEvent] = []
         try:
@@ -181,6 +198,20 @@ class ClaudeCliRunner:
             await self._cleanup()
 
         return events
+
+    def request_interrupt_sync(self) -> None:
+        """Thread-safe, best-effort termination of the active subprocess.
+
+        Called from AIAgent.interrupt() (another thread) so a user's stop
+        request ends the turn immediately instead of being ignored — there is
+        no tool loop to notice the interrupt flag in this mode.
+        """
+        p = self._process
+        if p is not None and p.returncode is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
     async def interrupt(self) -> None:
         """Send SIGINT (or terminate on Windows) for a graceful stop."""
@@ -219,6 +250,9 @@ class ClaudeCliRunner:
         append_system_prompt: str | None,
         session_id: str | None,
         mcp_config: str | None = None,
+        effort: str | None = None,
+        skip_permissions: bool = True,
+        deny_background: bool = True,
     ) -> list[str]:
         """Build the CLI argument list."""
         args = [
@@ -228,7 +262,6 @@ class ClaudeCliRunner:
             "--input-format", "stream-json",
             "--model", model,
             "--verbose",
-            "--dangerously-skip-permissions",
             # Don't load the user's personal ~/.claude MCP servers: their tool
             # definitions bloat every turn's context (slow + token-heavy) and
             # Hermes context arrives via --append-system-prompt anyway.
@@ -237,6 +270,15 @@ class ClaudeCliRunner:
             "--strict-mcp-config",
         ]
 
+        # Headless turns hang forever on permission prompts, so this defaults
+        # on — configurable (providers.claude-cli.skip_permissions: false)
+        # for operators who front their own permission handling.
+        if skip_permissions:
+            args.append("--dangerously-skip-permissions")
+
+        if effort:
+            args.extend(["--effort", effort])
+
         if mcp_config:
             args.extend(["--mcp-config", mcp_config])
 
@@ -244,8 +286,9 @@ class ClaudeCliRunner:
         # tasks are killed at turn end in this one-subprocess-per-turn runtime,
         # and prompt-level warnings alone have not stopped the model from
         # backgrounding long jobs (it killed real ceremony/dispatch runs).
+        # Opt out via providers.claude-cli.deny_background: false.
         hook_script = Path(__file__).with_name("claude_cli_no_bg_hook.py")
-        if hook_script.exists():
+        if deny_background and hook_script.exists():
             hook_settings = json.dumps({
                 "hooks": {
                     "PreToolUse": [{
@@ -325,15 +368,19 @@ class ClaudeCliRunner:
             if k not in _STRIPPED_ENV_KEYS
         }
 
-    async def _send_prompt(self, prompt: str) -> None:
-        """Write the user prompt to stdin in stream-json format."""
+    async def _send_prompt(self, prompt: str, blocks: list | None = None) -> None:
+        """Write the user prompt to stdin in stream-json format.
+
+        ``blocks`` (Anthropic-format content blocks, e.g. text + image) takes
+        precedence over the plain ``prompt`` string when provided.
+        """
         assert self._process is not None and self._process.stdin is not None
 
         message = {
             "type": "user",
             "message": {
                 "role": "user",
-                "content": [{"type": "text", "text": prompt}],
+                "content": blocks or [{"type": "text", "text": prompt}],
             },
         }
         line = json.dumps(message) + "\n"

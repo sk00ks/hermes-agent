@@ -2673,6 +2673,15 @@ class AIAgent:
                     _set_interrupt(True, _wtid)
                 except Exception:
                     pass
+        # claude-cli turns run as a subprocess, not a tool loop — nothing in
+        # that path polls the interrupt flag, so terminate the subprocess
+        # directly. The runner's read loop sees EOF and the turn ends.
+        _cc_runner = getattr(self, "_claude_cli_active_runner", None)
+        if _cc_runner is not None:
+            try:
+                _cc_runner.request_interrupt_sync()
+            except Exception as e:
+                logger.debug("claude-cli interrupt failed: %s", e)
         # Propagate interrupt to any running child agents (subagent delegation)
         with self._active_children_lock:
             children_copy = list(self._active_children)
@@ -5878,7 +5887,15 @@ class AIAgent:
                 if prefetched:
                     fenced = build_memory_context_block(prefetched)
                     if fenced:
-                        prompt = f"{user_message}\n\n{fenced}"
+                        # Multimodal user messages are content-block lists —
+                        # append the fence as a text block instead of
+                        # stringifying the list into garbage.
+                        if isinstance(user_message, list):
+                            prompt = list(user_message) + [
+                                {"type": "text", "text": fenced}
+                            ]
+                        else:
+                            prompt = f"{user_message}\n\n{fenced}"
             except Exception:
                 pass
 
@@ -5900,6 +5917,22 @@ class AIAgent:
             command=getattr(self, "_claude_cli_command", "claude"),
             working_dir=api_kwargs.get("working_dir"),
         )
+        # Expose the runner so AIAgent.interrupt() (called from another
+        # thread) can terminate the subprocess — there is no tool loop here
+        # to notice the interrupt flag.
+        self._claude_cli_active_runner = runner
+
+        # Provider knobs + reasoning effort from config.
+        _cfg: Dict[str, Any] = {}
+        try:
+            from hermes_cli.config import load_config as _lc
+            _cfg = _lc() or {}
+        except Exception:
+            _cfg = {}
+        _pcfg = (_cfg.get("providers") or {}).get("claude-cli") or {}
+        _skip_perms = _pcfg.get("skip_permissions", True) is not False
+        _deny_bg = _pcfg.get("deny_background", True) is not False
+        _effort = str((_cfg.get("agent") or {}).get("reasoning_effort") or "").strip() or None
 
         # ── Hermes memory MCP bridge ───────────────────────────────
         # Expose the holographic fact store to the CC subprocess so the model
@@ -5911,10 +5944,9 @@ class AIAgent:
             from pathlib import Path as _P
             _bridge = _P(__file__).resolve().parent / "agent" / "claude_cli_memory_mcp.py"
             if _bridge.exists():
-                from hermes_cli.config import load_config as _lc
                 _hh = str(get_hermes_home())
                 _db = (
-                    ((_lc().get("plugins") or {}).get("hermes-memory-store") or {})
+                    ((_cfg.get("plugins") or {}).get("hermes-memory-store") or {})
                     .get("db_path")
                     or _hh + "/memory_store.db"
                 )
@@ -5990,15 +6022,22 @@ class AIAgent:
             except Exception:
                 logging.debug("CC live tool-feed relay failed", exc_info=True)
 
-        events = asyncio.run(runner.run(
-            prompt=api_kwargs["prompt"],
-            model=api_kwargs["model"],
-            append_system_prompt=append_system_prompt,
-            session_id=api_kwargs.get("session_id"),
-            timeout=api_kwargs.get("timeout") or 1800,
-            on_event=_relay_cc_event,
-            mcp_config=_mcp_config,
-        ))
+        try:
+            events = asyncio.run(runner.run(
+                prompt=api_kwargs["prompt"],
+                model=api_kwargs["model"],
+                append_system_prompt=append_system_prompt,
+                session_id=api_kwargs.get("session_id"),
+                timeout=api_kwargs.get("timeout") or 1800,
+                on_event=_relay_cc_event,
+                mcp_config=_mcp_config,
+                prompt_blocks=api_kwargs.get("prompt_blocks"),
+                effort=_effort,
+                skip_permissions=_skip_perms,
+                deny_background=_deny_bg,
+            ))
+        finally:
+            self._claude_cli_active_runner = None
 
         # ── 5. Normalize response ─────────────────────────────────
         normalized = transport.normalize_response(events)
