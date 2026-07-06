@@ -603,8 +603,18 @@ class FactRetriever:
         _FTS_SPECIAL = '"()*^:-+'
         tokens: list[str] = []
         for raw in query.lower().split():
-            cleaned = raw.strip(".,;:!?\"'()[]{}#@<>") .translate(
-                str.maketrans("", "", _FTS_SPECIAL)
+            cleaned = raw.strip(".,;:!?\"'()[]{}#@<>")
+            # Separator characters ("WO-26", "9:30") mark token boundaries in
+            # the FTS index (unicode61), so indexed content holds ADJACENT
+            # tokens ("wo", "26"). Deleting the separator fuses the query
+            # token into one that exists nowhere ("wo26") — every hyphenated
+            # identifier becomes unsearchable. Convert separators to spaces
+            # instead: the phrase-quote below then makes it an adjacency
+            # match, which is exactly how the index sees the original text.
+            cleaned = " ".join(
+                cleaned.translate(
+                    str.maketrans(_FTS_SPECIAL, " " * len(_FTS_SPECIAL))
+                ).split()
             )
             if len(cleaned) < 2:
                 continue

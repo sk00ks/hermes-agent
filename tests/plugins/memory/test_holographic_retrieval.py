@@ -30,8 +30,14 @@ from plugins.memory.holographic.store import MemoryStore
         ("the and of", None),  # None = sentinel for fallback-to-raw
         # empty string → empty output
         ("", ""),
-        # FTS5 operator characters stripped
-        ("context: length-probe", {"context", "lengthprobe"}),
+        # FTS5 operator characters become phrase-internal spaces: the index
+        # (unicode61) tokenizes "length-probe" as adjacent tokens, so the
+        # query must phrase-match them — fusing to "lengthprobe" matched
+        # nothing, making every hyphenated identifier unsearchable.
+        ("context: length-probe", {"context", "length probe"}),
+        # hyphenated identifiers stay findable as adjacency phrases
+        ("WO-26", {"wo 26"}),
+        ("find WO-26 status", {"find", "wo 26", "status"}),
         # trailing punctuation stripped by tokenizer
         ("hello, world!", {"hello", "world"}),
     ],
